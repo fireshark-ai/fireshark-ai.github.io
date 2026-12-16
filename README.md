@@ -74,8 +74,11 @@ Het Instant Account van $10 heeft $500 startkapitaal en een **vaste bodem van $4
 accountwaarde daar ooit onder, ook tijdens een open trade, dan wordt het account meteen en
 voorgoed gesloten. Daarom:
 
-- De bot rekent met **$1 risico per trade** (`RISK_PCT=0.2`). De fee is maar 0,0025%: ongeveer
-  1 cent op een positie van $500.
+- De bodem blijft op $490, ook als je winst maakt. Daarom riskeert de bot per trade **15% van
+  wat je boven $490 hebt** (`BUFFER_RISK_PCT=15`). Bij de start is dat 15% van $10 = $1,50.
+  Win je, dan groeit het mee; verlies je, dan wordt het vanzelf kleiner. Met
+  `BUFFER_RISK_PCT=0` riskeert hij een vast bedrag (`RISK_PCT=0.2` = $1). De fee is maar
+  0,0025%: ongeveer 1 cent op een positie van $500.
 - **Onder $493 accountwaarde opent de bot niets meer** (`MIN_ACCOUNT_VALUE`). De grootste daling
   in de backtest was 8,2R ($8,20), dus in een slechte reeks stopt de bot voordat je account
   sluit. Daarna beslis jij.
@@ -83,8 +86,19 @@ voorgoed gesloten. Daarom:
   bijvoorbeeld een stop die doorschiet, dan sluit Vest je posities voordat je account in gevaar komt.
 - Kijk voor je order plaatst naar de **Fail Price** in het orderscherm. Die moet ver weg liggen.
 
-Met zulke kleine bedragen verdien je hier weinig: gemiddeld +$0,10 per trade, ongeveer $5
-per jaar. Dit account is om te testen of de bot live net zo werkt als in de backtest.
+Wat dat in de backtest (2024–2026) opleverde, per los jaar, beginnend met $500:
+
+| risico per trade | 2024 | 2025 | 2026 | slechtste jaar ooit |
+|---|---|---|---|---|
+| vast $1 | +$11,70 | +$6,90 | −$2,40 | −$1,00 |
+| 15% van de buffer (standaard) | +$22,80 | +$7,40 | −$5,40 | −$4,60 |
+| 20% van de buffer | +$28,00 | +$7,00 | −$7,10 | −$6,40 |
+| 30% van de buffer | +$30,20 | +$1,60 | −$9,10 | −$8,90 |
+
+Meer dan 15% helpt niet: de goede jaren worden iets beter, de slechte veel slechter.
+Over de hele drie jaar kwam 15% op hetzelfde uit als vast $1 (ongeveer +$16). De winst
+blijft dus klein; dit account is vooral om te testen of de bot live net zo werkt als in de
+backtest.
 
 ## Installeren
 

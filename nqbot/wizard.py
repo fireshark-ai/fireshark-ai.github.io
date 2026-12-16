@@ -147,7 +147,8 @@ def main() -> None:
 
     print("\n== 4. Starten ==")
     if ok and get_env("DRY_RUN").lower() != "false":
-        print("Vanaf nu kan de bot zelf handelen: $1 risico per trade, geen nieuwe trades")
+        print("Vanaf nu kan de bot zelf handelen: 15% van wat je boven $490 hebt als risico")
+        print("per trade (bij de start $1,50), geen nieuwe trades")
         print(f"onder ${min_value:g} accountwaarde.")
         if yes("Mag de bot vanaf nu echt handelen?"):
             set_env("AUTO_TRADE", "true")

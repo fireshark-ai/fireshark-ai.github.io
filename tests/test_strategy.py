@@ -6,7 +6,7 @@ import pytest
 
 from nqbot.backtest import backtest
 from nqbot.market_calendar import close_time, is_trading_day
-from nqbot.risk import position_size
+from nqbot.risk import position_size, risk_amount
 from nqbot.runner import Bot
 from nqbot.config import Settings
 from nqbot.strategy import NY, Params, closed_bars, run_day, run_day_all, trend_side
@@ -116,7 +116,7 @@ def test_backtest_skips_holidays():
 def _settings():
     return Settings(params=P, source="csv", symbol="^NDX", trade_symbol="NAS100-PERP", interval="5m",
                     account_size=1000, risk_pct=1, max_leverage=10, cost_pct=0.0,
-                    telegram_token="", telegram_chat_id="")
+                    telegram_token="", telegram_chat_id="", buffer_risk_pct=0)
 
 
 def test_bot_sends_entry_and_exit_once(capsys):
@@ -321,3 +321,20 @@ def test_bot_skips_signal_while_position_open(capsys):
     tr = FakeTrader(mid=100.0, position=True)
     _run_day(Bot(_settings(), state_file=None, trader=tr), make_bars(DAY, TWO), until="10:30")
     assert tr.opened == [] and "staat nog open" in capsys.readouterr().out
+
+
+def test_risk_grows_and_shrinks_with_buffer():
+    assert risk_amount(500, 490, 15, 500, 0.2) == pytest.approx(1.5)
+    assert risk_amount(520, 490, 15, 500, 0.2) == pytest.approx(4.5)
+    assert risk_amount(494, 490, 15, 500, 0.2) == pytest.approx(0.6)
+    assert risk_amount(489, 490, 15, 500, 0.2) == 0
+    assert risk_amount(520, 490, 0, 500, 0.2) == pytest.approx(1.0)   # vast bedrag
+
+
+def test_auto_trade_sizes_from_buffer(capsys):
+    s = _settings()
+    s.floor, s.buffer_risk_pct = 490, 15
+    tr = FakeTrader(value=510.0, mid=100.0)
+    _run_day(Bot(s, state_file=None, trader=tr), make_bars(DAY, _auto_rows()), until="09:55")
+    side, units, stop, target = tr.opened[0]
+    assert units * 0.20 == pytest.approx(3.0)        # 15% van $20 buffer

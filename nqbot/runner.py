@@ -23,7 +23,7 @@ from .config import Settings, settings
 from .data import daily_series, get_bars, yahoo_bars
 from .market_calendar import is_trading_day, params_for
 from .notify import auto_message, entry_message, exit_message, send
-from .risk import position_size
+from .risk import position_size, risk_amount
 from .strategy import NY, Trade, _at, closed_bars, run_day_all, trend_side
 
 STATE_FILE = Path("state.json")
@@ -88,7 +88,9 @@ class Bot:
             stop_dist, target_dist = t.risk, abs(t.target - t.entry)
             sign = 1 if t.side == "long" else -1
             stop, target = mid - sign * stop_dist, mid + sign * target_dist
-            size = position_size(self.s.account_size, self.s.risk_pct, mid, stop, self.s.max_leverage)
+            risk = risk_amount(value, self.s.floor, self.s.buffer_risk_pct,
+                               self.s.account_size, self.s.risk_pct)
+            size = position_size(value, 0, mid, stop, self.s.max_leverage, risk_usd=risk)
             shot = self.trader.open_position(t.side, size.units, stop, target)
             self._say(auto_message(t.side, size, mid, stop, target, value, shot,
                                    self.trader.dry_run, self._exit_nl(today, p)))
@@ -177,8 +179,10 @@ def live(s: Settings) -> None:
     if trader is not None and not trader.logged_in():
         raise SystemExit("Niet ingelogd op Vest. Doe eerst: python -m nqbot.trader --login")
     daily, daily_for = None, None
-    bot._say(f"NQ-bot gestart: {mode}. {s.trade_symbol}, ${s.account_size * s.risk_pct / 100:.2f} "
-             f"risico per trade, geen nieuwe trades onder ${s.min_account_value:g}.")
+    risk = (f"{s.buffer_risk_pct:g}% van wat je boven ${s.floor:g} hebt" if s.buffer_risk_pct > 0
+            else f"${s.account_size * s.risk_pct / 100:.2f}")
+    bot._say(f"NQ-bot gestart: {mode}. {s.trade_symbol}, risico per trade: {risk}. "
+             f"Geen nieuwe trades onder ${s.min_account_value:g}.")
     try:
         while True:
             now = pd.Timestamp.now(tz=NY)

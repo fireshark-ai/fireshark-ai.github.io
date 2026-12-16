@@ -50,6 +50,8 @@ class Settings:
     vest_profile: str = "vest-profiel"
     headless: bool = False           # True: browser onzichtbaar
     min_account_value: float = 493.0  # onder deze accountwaarde geen nieuwe trades
+    floor: float = 490.0             # de bodem van Vest: daaronder sluit je account
+    buffer_risk_pct: float = 15.0    # risico per trade in % van (accountwaarde - bodem); 0 = vast
     trend_symbol: str = "^NDX"       # Yahoo-dagkoersen voor het trendfilter
 
 
@@ -85,5 +87,7 @@ def settings() -> Settings:
         vest_profile=e("VEST_PROFILE", "vest-profiel"),
         headless=_bool(e("HEADLESS", "false")),
         min_account_value=float(e("MIN_ACCOUNT_VALUE", "493")),
+        floor=float(e("FLOOR", "490")),
+        buffer_risk_pct=float(e("BUFFER_RISK_PCT", "15")),
         trend_symbol=e("TREND_SYMBOL", "^NDX"),
     )
