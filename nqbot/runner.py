@@ -24,7 +24,7 @@ from .data import daily_series, get_bars, yahoo_bars
 from .market_calendar import is_trading_day, params_for
 from .notify import auto_message, entry_message, exit_message, send
 from .risk import position_size
-from .strategy import NY, Trade, _at, closed_bars, run_day, trend_side
+from .strategy import NY, Trade, _at, closed_bars, run_day_all, trend_side
 
 STATE_FILE = Path("state.json")
 STOP_FILE = Path("STOP")
@@ -74,6 +74,10 @@ class Bot:
             return
         try:
             self.trader.reload()
+            if self.trader.has_position():
+                self._say("Nieuw signaal, maar de vorige NAS100-trade staat nog open op Vest. "
+                          "Deze slaan we over.")
+                return
             value = self.trader.account_value()
             if value is None or value < self.s.min_account_value:
                 self._say(f"Geen order: accountwaarde ${value} is onder ${self.s.min_account_value:g}. "
@@ -128,11 +132,12 @@ class Bot:
         day_bars = closed_bars(bars[bars.index.date == today], now, self.interval)
         if day_bars.empty:
             return
-        t = run_day(day_bars, today, p, self.interval, side)
-        if t is None:
-            return
+        for t in run_day_all(day_bars, today, p, self.interval, side):
+            self._handle(t, today, now, day_bars, p)
 
-        entry_key, exit_key = f"{today}:entry", f"{today}:exit"
+    def _handle(self, t: Trade, today: date, now: pd.Timestamp, day_bars: pd.DataFrame, p) -> None:
+        tag = f"{today}:{t.entry_time:%H%M}"
+        entry_key, exit_key = f"{tag}:entry", f"{tag}:exit"
         if entry_key not in self.sent:
             self._mark(entry_key)  # eerst markeren: bij een fout nooit een tweede order
             if now - t.entry_time > MAX_DELAY:

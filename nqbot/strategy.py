@@ -9,7 +9,9 @@ Het idee in gewone woorden:
    van de laatste 20 dagen, dan alleen long; stond hij eronder, dan alleen short. Is de
    eerste breakout van de dag tegen de trend in, dan doen we die dag niets.
 5. De stop-loss ligt in het midden van de range, het doel op `rr` keer het risico.
-6. Maximaal een trade per dag. Wat dan nog open staat, sluiten we voor het einde van de dag.
+6. Is een trade klaar (stop of doel), dan mag de bot opnieuw instappen bij een nieuwe breakout,
+   zolang het instapvenster open is (`max_trades`, 0 = geen maximum). Wat dan nog open staat,
+   sluiten we voor het einde van de dag.
 
 Alle functies werken op candles (bars) met een tijdzone-bewuste index in New Yorkse tijd.
 Een bar heeft de starttijd als index en de kolommen open, high, low, close.
@@ -36,6 +38,8 @@ class Params:
     max_range_pct: float = 1.5      # dag overslaan als de range breder is dan dit % van de koers
     min_range_pct: float = 0.05     # dag overslaan als de range smaller is dan dit %
     trend_days: int = 20            # trendfilter: gemiddelde over zoveel dagen (0 = uit)
+    max_trades: int = 0             # trades per dag (0 = geen maximum)
+    reentry: str = "reset"          # "reset": koers moet eerst terug in de range voor een nieuwe trade
 
 
 @dataclass
@@ -107,72 +111,91 @@ def trend_side(daily_close: pd.Series, day: date, n: int) -> str | None:
     return "long" if prev.iloc[-1] > prev.iloc[-n:].mean() else "short"
 
 
-def run_day(day_bars: pd.DataFrame, day: date, p: Params, interval: timedelta,
-            allowed_side: str | None = None) -> Trade | None:
-    """Speel een dag af. Geeft de trade terug (eventueel nog open), of None als er geen was.
-    Met `allowed_side` ("long" of "short") telt alleen een eerste breakout in die richting.
+def run_day_all(day_bars: pd.DataFrame, day: date, p: Params, interval: timedelta,
+                allowed_side: str | None = None) -> list[Trade]:
+    """Speel een dag af en geef alle trades terug (de laatste kan nog open zijn).
+    Met `allowed_side` ("long" of "short") telt alleen een breakout in die richting; is de
+    eerste breakout van de dag de andere kant op, dan geen trades.
 
     `day_bars` mogen alleen gesloten bars bevatten; dan geeft deze functie live
     precies hetzelfde antwoord als in de backtest.
     """
     rng = opening_range(day_bars, day, p, interval)
     if rng is None:
-        return None
+        return []
     hi, lo = rng
     mid = (hi + lo) / 2
     width_pct = (hi - lo) / mid * 100
     if width_pct > p.max_range_pct or width_pct < p.min_range_pct:
-        return None
+        return []
 
     or_end = _at(day, p.session_open) + timedelta(minutes=p.or_minutes)
     entry_deadline = _at(day, p.entry_until)
     exit_at = _at(day, p.exit_at)
 
-    after = day_bars[day_bars.index >= or_end]
+    trades: list[Trade] = []
+    armed = True        # mag er nu een nieuwe trade komen?
     trade = None
-    for ts, bar in after.iterrows():
+    for ts, bar in day_bars[day_bars.index >= or_end].iterrows():
+        if trade is not None:
+            if _manage(trade, ts, bar, interval, exit_at):
+                trade = None
+                # Opnieuw instappen mag pas als de koers terug in de range sloot (bij "reset").
+                armed = p.reentry != "reset" or lo <= float(bar["close"]) <= hi
+                if trades[-1].reason == "time":
+                    break
+            continue
         close_time = ts + interval
-        if close_time > entry_deadline:
+        if close_time > entry_deadline or (p.max_trades and len(trades) >= p.max_trades):
             break
-        side = "long" if bar["close"] > hi else "short" if bar["close"] < lo else None
+        c = float(bar["close"])
+        side = "long" if c > hi else "short" if c < lo else None
         if side is None:
+            armed = True
             continue
         if allowed_side and side != allowed_side:
-            return None
-        entry = float(bar["close"])
-        if p.stop_mode == "mid":
-            stop = mid
-        else:
-            stop = lo if side == "long" else hi
-        risk = abs(entry - stop)
-        target = entry + p.rr * risk if side == "long" else entry - p.rr * risk
-        trade = Trade(day, side, close_time, entry, stop, target, hi, lo)
-        break
+            if not trades:
+                return []
+            continue
+        if not armed:
+            continue
+        stop = mid if p.stop_mode == "mid" else (lo if side == "long" else hi)
+        risk = abs(c - stop)
+        target = c + p.rr * risk if side == "long" else c - p.rr * risk
+        trade = Trade(day, side, close_time, c, stop, target, hi, lo)
+        trades.append(trade)
+    return trades
 
-    if trade is None:
-        return None
 
-    for ts, bar in day_bars[day_bars.index >= trade.entry_time].iterrows():
-        if ts >= exit_at:
-            trade.exit, trade.exit_time, trade.reason = float(bar["open"]), ts, "time"
-            break
-        o, h, l = float(bar["open"]), float(bar["high"]), float(bar["low"])
-        if trade.side == "long":
-            hit_stop, hit_target = l <= trade.stop, h >= trade.target
-            stop_fill = min(o, trade.stop)    # bij een gat onder de stop: de openingskoers
-            target_fill = max(o, trade.target)
-        else:
-            hit_stop, hit_target = h >= trade.stop, l <= trade.target
-            stop_fill = max(o, trade.stop)
-            target_fill = min(o, trade.target)
-        # Raakt een bar beide, dan nemen we aan dat de stop eerst kwam (voorzichtig).
-        if hit_stop:
-            trade.exit, trade.exit_time, trade.reason = stop_fill, ts + interval, "stop"
-            break
-        if hit_target:
-            trade.exit, trade.exit_time, trade.reason = target_fill, ts + interval, "target"
-            break
-    return trade
+def _manage(trade: Trade, ts: pd.Timestamp, bar, interval: timedelta, exit_at: pd.Timestamp) -> bool:
+    """Kijk of deze bar de trade sluit. True als de trade nu dicht is."""
+    if ts >= exit_at:
+        trade.exit, trade.exit_time, trade.reason = float(bar["open"]), ts, "time"
+        return True
+    o, h, l = float(bar["open"]), float(bar["high"]), float(bar["low"])
+    if trade.side == "long":
+        hit_stop, hit_target = l <= trade.stop, h >= trade.target
+        stop_fill = min(o, trade.stop)    # bij een gat onder de stop: de openingskoers
+        target_fill = max(o, trade.target)
+    else:
+        hit_stop, hit_target = h >= trade.stop, l <= trade.target
+        stop_fill = max(o, trade.stop)
+        target_fill = min(o, trade.target)
+    # Raakt een bar beide, dan nemen we aan dat de stop eerst kwam (voorzichtig).
+    if hit_stop:
+        trade.exit, trade.exit_time, trade.reason = stop_fill, ts + interval, "stop"
+        return True
+    if hit_target:
+        trade.exit, trade.exit_time, trade.reason = target_fill, ts + interval, "target"
+        return True
+    return False
+
+
+def run_day(day_bars: pd.DataFrame, day: date, p: Params, interval: timedelta,
+            allowed_side: str | None = None) -> Trade | None:
+    """Alleen de eerste trade van de dag (of None)."""
+    trades = run_day_all(day_bars, day, p, interval, allowed_side)
+    return trades[0] if trades else None
 
 
 def split_days(bars: pd.DataFrame):

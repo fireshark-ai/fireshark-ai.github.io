@@ -38,7 +38,9 @@ Een "opening range breakout" met een trendfilter. Tijden in Nederlandse tijd:
 4. **Stop-loss** in het midden van het eerste uur. **Take-profit** op 1,5 keer die afstand.
 5. **21:55**: staat de trade nog open, dan sluit de bot hem.
 
-Gemiddeld is er ongeveer één trade per week. Op Amerikaanse feestdagen en in het
+Er is geen maximum aantal trades per dag (`MAX_TRADES=0`). In de praktijk is het er hooguit
+één per dag, want er is maar één instapmoment. Langer instappen toestaan gaf meer trades,
+maar een slechtere backtest (zie hieronder). Gemiddeld is er ongeveer één trade per week. Op Amerikaanse feestdagen en in het
 weekend doet de bot niets. Op halve beursdagen sluit hij eerder.
 
 ## Wat de backtest zegt
@@ -50,6 +52,8 @@ kosten per kant:
 |---|---|---|---|---|---|
 | met trendfilter (standaard) | 163 | 53% | +0,10R | +15,9R | 8,2R |
 | zonder trendfilter | 304 | 50% | +0,01R | +3,4R | 18,2R |
+| instappen tot 19:30 NL, onbeperkt | 259 | 49% | +0,03R | +7,9R | 9,9R |
+| instappen tot 21:00 NL, onbeperkt | 287 | 49% | +0,02R | +4,5R | 13,5R |
 
 "R" is wat je per trade riskeert. Bij $1 per trade is +15,9R dus ongeveer +$16 in drie jaar.
 

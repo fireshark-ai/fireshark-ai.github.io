@@ -65,6 +65,8 @@ def settings() -> Settings:
         max_range_pct=float(e("MAX_RANGE_PCT", "1.5")),
         min_range_pct=float(e("MIN_RANGE_PCT", "0.05")),
         trend_days=int(e("TREND_DAYS", "20")),
+        max_trades=int(e("MAX_TRADES", "0")),
+        reentry=e("REENTRY", "reset"),
     )
     return Settings(
         params=params,

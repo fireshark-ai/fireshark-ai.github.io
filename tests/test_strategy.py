@@ -9,7 +9,7 @@ from nqbot.market_calendar import close_time, is_trading_day
 from nqbot.risk import position_size
 from nqbot.runner import Bot
 from nqbot.config import Settings
-from nqbot.strategy import NY, Params, closed_bars, run_day, trend_side
+from nqbot.strategy import NY, Params, closed_bars, run_day, run_day_all, trend_side
 
 DAY = date(2026, 12, 15)  # een dinsdag
 FIVE = timedelta(minutes=5)
@@ -184,9 +184,12 @@ def test_bot_sends_signal_within_ten_minutes_only(capsys):
 
 class FakeTrader:
     """Doet alsof het de browser op Vest is."""
-    def __init__(self, value=500.0, mid=26000.0, fail=False):
+    def __init__(self, value=500.0, mid=26000.0, fail=False, position=False):
         self.value, self.mid, self.fail, self.dry_run = value, mid, fail, False
-        self.opened, self.closed = [], 0
+        self.opened, self.closed, self.position = [], 0, position
+
+    def has_position(self):
+        return self.position  # Vest sluit trades zelf via TP/SL
 
     def reload(self):
         pass
@@ -284,3 +287,37 @@ def test_wizard_env_helpers(tmp_path):
     assert env.read_text().startswith("# uitleg\n") and get_env("NIEUW", env) == "1"
     data = {"result": [{"message": {"chat": {"id": 1}}}, {"message": {"chat": {"id": 42}}}]}
     assert chat_id_from_updates(data) == "42" and chat_id_from_updates({"result": []}) is None
+
+
+# Long op 100.20, stop geraakt (sluit binnen de range), daarna een nieuwe breakout en het doel.
+TWO = OR + [(100.0, 100.25, 100.0, 100.20), (100.20, 100.22, 99.95, 100.05),
+            (100.05, 100.25, 100.0, 100.20), (100.20, 100.65, 100.15, 100.60)] + flat(3, 100.6)
+
+
+def test_second_trade_after_stop():
+    ts = run_day_all(make_bars(DAY, TWO), DAY, P, FIVE)
+    assert [t.reason for t in ts] == ["stop", "target"]
+    assert ts[1].entry_time == pd.Timestamp(f"{DAY} 10:00").tz_localize(NY)
+
+
+def test_max_trades_limits_trades():
+    assert len(run_day_all(make_bars(DAY, TWO), DAY, replace(P, max_trades=1), FIVE)) == 1
+
+
+def test_reset_needs_close_back_in_range():
+    # Doel geraakt, maar de koers blijft boven de range: met "reset" geen tweede trade.
+    rows = OR + [(100.0, 100.25, 100.0, 100.20), (100.20, 100.65, 100.15, 100.60)] + flat(5, 100.6)
+    assert len(run_day_all(make_bars(DAY, rows), DAY, P, FIVE)) == 1
+    assert len(run_day_all(make_bars(DAY, rows), DAY, replace(P, reentry="any"), FIVE)) == 2
+
+
+def test_bot_opens_second_trade(capsys):
+    tr = FakeTrader(mid=100.0)
+    _run_day(Bot(_settings(), state_file=None, trader=tr), make_bars(DAY, TWO), until="10:30")
+    assert len(tr.opened) == 2
+
+
+def test_bot_skips_signal_while_position_open(capsys):
+    tr = FakeTrader(mid=100.0, position=True)
+    _run_day(Bot(_settings(), state_file=None, trader=tr), make_bars(DAY, TWO), until="10:30")
+    assert tr.opened == [] and "staat nog open" in capsys.readouterr().out

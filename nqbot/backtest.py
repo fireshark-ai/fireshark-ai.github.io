@@ -16,7 +16,7 @@ import pandas as pd
 from .config import settings
 from .data import csv_bars, daily_series, get_bars, save_csv, yahoo_bars
 from .market_calendar import is_trading_day, params_for
-from .strategy import Params, Trade, infer_interval, run_day, split_days, trend_side
+from .strategy import Params, Trade, infer_interval, run_day_all, split_days, trend_side
 
 
 def cost_points(t: Trade, cost_pct: float) -> float:
@@ -44,12 +44,10 @@ def backtest(bars: pd.DataFrame, p: Params, cost_pct: float = 0.0,
             side = trend_side(daily, day, p.trend_days)
             if side is None:
                 continue
-        t = run_day(group, day, params_for(day, p), interval, side)
-        if t is None:
-            continue
-        if t.is_open:  # data hield op voor het einde van de dag
-            t.exit, t.exit_time, t.reason = float(group["close"].iloc[-1]), group.index[-1], "eod"
-        trades.append(t)
+        for t in run_day_all(group, day, params_for(day, p), interval, side):
+            if t.is_open:  # data hield op voor het einde van de dag
+                t.exit, t.exit_time, t.reason = float(group["close"].iloc[-1]), group.index[-1], "eod"
+            trades.append(t)
     n_days = sum(1 for d, _ in split_days(bars) if is_trading_day(d)
                  and (p.trend_days <= 0 or trend_side(daily, d, p.trend_days) is not None))
     return trades, stats(trades, cost_pct, n_days=n_days)
